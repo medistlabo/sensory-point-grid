@@ -20,7 +20,7 @@ cropHint.className = 'crop-controls-hint';
 cropHint.textContent = '画像をなぞって範囲を選択';
 cropControls.appendChild(cropHint);
 const cropStyles = document.createElement('style');
-cropStyles.textContent = '.crop-controls-hint{display:none}.crop-controls.is-cropping{position:fixed;z-index:100;bottom:0;left:0;right:0;margin:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:white;box-shadow:0 -3px 18px #173b4840;justify-content:center;align-items:center}.crop-controls.is-cropping .crop-controls-hint{display:block;width:100%;text-align:center;font-size:.85rem;color:#172b3b}.crop-controls.is-cropping button{min-height:44px}.crop-controls.is-cropping button:last-child{display:none}';
+cropStyles.textContent = 'html.crop-active,html.crop-active body{overscroll-behavior:none}.crop-controls-hint{display:none}.crop-controls.is-cropping{position:fixed;z-index:100;bottom:0;left:0;right:0;margin:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:white;box-shadow:0 -3px 18px #173b4840;justify-content:center;align-items:center}.crop-controls.is-cropping .crop-controls-hint{display:block;width:100%;text-align:center;font-size:.85rem;color:#172b3b}.crop-controls.is-cropping button{min-height:44px}.crop-controls.is-cropping button:last-child{display:none}';
 document.head.appendChild(cropStyles);
 const cropButton = document.createElement('button');
 const applyCrop = document.createElement('button');
@@ -77,6 +77,20 @@ function point(e) {
   const rect = overlay.getBoundingClientRect();
   return { x: Math.max(0, Math.min(1, (e.clientX-rect.left)/rect.width)), y: Math.max(0, Math.min(1, (e.clientY-rect.top)/rect.height)) };
 }
+// iOS and embedded browsers can still initiate scrolling for a downward swipe.
+// Block the default touch gesture only when it began on the image in crop mode.
+let cropTouchId = null;
+overlay.addEventListener('touchstart', e => {
+  if (cropMode && cropTouchId === null && e.changedTouches.length === 1) cropTouchId = e.changedTouches[0].identifier;
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (cropTouchId !== null && Array.from(e.changedTouches).some(t => t.identifier === cropTouchId) && e.cancelable) e.preventDefault();
+}, { passive: false, capture: true });
+function endCropTouch(e) {
+  if (cropTouchId !== null && Array.from(e.changedTouches).some(t => t.identifier === cropTouchId)) cropTouchId = null;
+}
+document.addEventListener('touchend', endCropTouch, true);
+document.addEventListener('touchcancel', endCropTouch, true);
 overlay.onpointerdown = e => { if (!img.naturalWidth) return; if (cropMode) e.preventDefault(); startPoint = point(e); overlay.setPointerCapture(e.pointerId); };
 overlay.onpointermove = e => {
   if (!startPoint) return;
@@ -113,9 +127,9 @@ function loadImage(url, label) {
 }
 cropButton.onclick = () => {
   if (cropMode) {
-    cropMode = false; cropControls.classList.remove('is-cropping'); box = savedBox; cropBox = null; cropButton.textContent = '写真をトリミング'; applyCrop.disabled = true; resetCrop.disabled = imageUrl === originalUrl; detectButton.disabled = !box; status.textContent = 'トリミングを取り消しました。'; drawOverlay(); return;
+    cropMode = false; cropTouchId = null; document.documentElement.classList.remove('crop-active'); cropControls.classList.remove('is-cropping'); box = savedBox; cropBox = null; cropButton.textContent = '写真をトリミング'; applyCrop.disabled = true; resetCrop.disabled = imageUrl === originalUrl; detectButton.disabled = !box; status.textContent = 'トリミングを取り消しました。'; drawOverlay(); return;
   }
-  savedBox = box; cropMode = true; cropControls.classList.add('is-cropping'); cropBox = null; cropButton.textContent = 'トリミングをやめる'; applyCrop.disabled = true; resetCrop.disabled = true; detectButton.disabled = true;
+  savedBox = box; cropMode = true; document.documentElement.classList.add('crop-active'); cropControls.classList.add('is-cropping'); cropBox = null; cropButton.textContent = 'トリミングをやめる'; applyCrop.disabled = true; resetCrop.disabled = true; detectButton.disabled = true;
   status.textContent = '写真上で残したい範囲の左上から右下へ、指またはマウスでなぞってください。'; drawOverlay();
   overlay.scrollIntoView({ block: 'center' });
 };
@@ -132,7 +146,7 @@ applyCrop.onclick = () => {
     if (version !== loadVersion || source !== imageUrl) return;
     if (!blob) { cropButton.disabled = false; applyCrop.disabled = false; status.textContent = '切り抜けませんでした。もう一度お試しください。'; return; }
     if (imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
-    imageUrl = URL.createObjectURL(blob); cropMode = false; cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
+    imageUrl = URL.createObjectURL(blob); cropMode = false; cropTouchId = null; document.documentElement.classList.remove('crop-active'); cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
     loadImage(imageUrl, '写真を切り抜きました。');
   }, 'image/png');
 };
@@ -146,7 +160,7 @@ document.querySelector('#file').onchange = e => {
   e.target.value = '';
   if (imageUrl && imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
   if (originalUrl) URL.revokeObjectURL(originalUrl);
-  originalUrl = URL.createObjectURL(file); imageUrl = originalUrl; cropMode = false; cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
+  originalUrl = URL.createObjectURL(file); imageUrl = originalUrl; cropMode = false; cropTouchId = null; document.documentElement.classList.remove('crop-active'); cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
   detectButton.textContent = '読み取る';
   loadImage(imageUrl, `選択した画像：${file.name}。`);
 };
