@@ -190,37 +190,16 @@ document.querySelector('#clear').onclick = () => {
   render();
   status.textContent = hadCells ? '結果の塗りつぶしをすべて消しました。' : '消す塗りつぶしはありません。';
 };
-const exportPanel = document.createElement('section');
-exportPanel.hidden = true;
-exportPanel.className = 'notice';
-exportPanel.style.marginTop = '18px';
-const exportTitle = document.createElement('h2');
-exportTitle.textContent = '保存する画像';
-const exportHelp = document.createElement('p');
-exportHelp.textContent = '「画像を共有・保存」から写真やファイルに保存できます。うまくいかない場合は、下の画像を長押しして保存してください。';
-const exportImage = document.createElement('img');
-exportImage.alt = '保存用の10×10の記録画像';
-exportImage.style.cssText = 'display:block;width:100%;max-width:420px;height:auto;background:white;';
-const exportActions = document.createElement('div');
-exportActions.className = 'actions';
-const shareButton = document.createElement('button');
-shareButton.type = 'button';
-shareButton.textContent = '画像を共有・保存';
+const saveMessage = document.createElement('p');
+saveMessage.className = 'hint small';
+saveMessage.setAttribute('role', 'status');
 const downloadLink = document.createElement('a');
 downloadLink.textContent = 'PNGをダウンロード';
-downloadLink.style.cssText = 'display:inline-block;padding:11px 14px;color:#164b50;background:#e6f0f0;border-radius:8px;font-weight:700;';
-exportActions.append(shareButton, downloadLink);
-exportPanel.append(exportTitle, exportHelp, exportImage, exportActions);
-document.querySelector('#download').parentElement.insertAdjacentElement('afterend', exportPanel);
-let exportFile = null;
-shareButton.onclick = async () => {
-  if (!exportFile || !navigator.share) return;
-  try { await navigator.share({ files: [exportFile] }); }
-  catch (error) {
-    if (error.name !== 'AbortError') exportHelp.textContent = '共有画面を開けませんでした。画像を長押しするか、「PNGをダウンロード」を押して保存してください。';
-  }
-};
-document.querySelector('#download').onclick = () => {
+downloadLink.hidden = true;
+downloadLink.style.cssText = 'padding:11px 14px;color:#164b50;background:#e6f0f0;border-radius:8px;font-weight:700;';
+document.querySelector('#download').parentElement.insertAdjacentElement('afterend', saveMessage);
+saveMessage.insertAdjacentElement('afterend', downloadLink);
+document.querySelector('#download').onclick = async () => {
   canvas.width = 800; canvas.height = 880; ctx.fillStyle = '#fff'; ctx.fillRect(0,0,800,880);
   ctx.fillStyle = '#173b48'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(document.querySelector('#kind').value+'　10×10 記録',30,48);
   const size=72, ox=40, oy=100;
@@ -230,13 +209,23 @@ document.querySelector('#download').onclick = () => {
   const dataUrl = canvas.toDataURL('image/png');
   const filename = document.querySelector('#kind').value + '-10x10.png';
   const bytes = Uint8Array.from(atob(dataUrl.split(',')[1]), char => char.charCodeAt(0));
-  exportFile = new File([bytes], filename, { type: 'image/png' });
-  exportImage.src = dataUrl;
+  const exportFile = new File([bytes], filename, { type: 'image/png' });
   downloadLink.href = dataUrl;
   downloadLink.download = filename;
-  shareButton.hidden = !(navigator.share && navigator.canShare && navigator.canShare({ files: [exportFile] }));
-  exportHelp.textContent = shareButton.hidden ? '下の画像を長押しするか、「PNGをダウンロード」を押して保存してください。' : '「画像を共有・保存」から写真やファイルに保存できます。うまくいかない場合は、下の画像を長押しして保存してください。';
-  exportPanel.hidden = false;
-  exportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  downloadLink.hidden = true;
+  saveMessage.textContent = '';
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [exportFile] })) {
+    try { await navigator.share({ files: [exportFile] }); }
+    catch (error) {
+      if (error.name !== 'AbortError') {
+        saveMessage.textContent = '共有画面を開けませんでした。下のリンクからPNGをダウンロードしてください。';
+        downloadLink.hidden = false;
+      }
+    }
+  } else {
+    downloadLink.hidden = false;
+    saveMessage.textContent = 'ダウンロードが始まらない場合は、下のリンクを押してください。';
+    downloadLink.click();
+  }
 };
 render();
