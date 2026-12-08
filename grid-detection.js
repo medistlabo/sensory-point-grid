@@ -40,10 +40,11 @@
       const y1 = Math.min(height, Math.floor((box.y1 + (box.y2-box.y1)*(row+.75)/10)*height));
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
         const p = (y * width + x) * 4, a = data[p+3]/255;
-        if ((data[p]*.299+data[p+1]*.587+data[p+2]*.114)*a+255*(1-a) < 150) dark++;
+        // Higher sensitivity also includes lighter pencil marks, not just smaller marks.
+        if ((data[p]*.299+data[p+1]*.587+data[p+2]*.114)*a+255*(1-a) < 100 + 2*sensitivity) dark++;
         total++;
       }
-      result.push(total > 0 && dark / total >= (21-sensitivity)/100);
+      result.push(total > 0 && dark / total >= (41-sensitivity)/100);
     }
     return result;
   }
