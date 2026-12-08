@@ -1,0 +1,118 @@
+const grid = document.querySelector('#grid'), img = document.querySelector('#image');
+const canvas = document.querySelector('#canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+const overlay = document.querySelector('#overlay'), overlayCtx = overlay.getContext('2d');
+const status = document.querySelector('#status');
+const detectButton = document.querySelector('#detect');
+const undoButton = document.createElement('button');
+undoButton.type = 'button';
+undoButton.className = 'secondary';
+undoButton.textContent = '読み取り前に戻す';
+undoButton.disabled = true;
+detectButton.insertAdjacentElement('afterend', undoButton);
+document.querySelector('#sensitivity').value = '10';
+document.querySelector('#sensitivityValue').textContent = '10';
+let cells = Array(100).fill(false), imageUrl = '', box = null, startPoint = null, previousCells = null;
+
+function render() {
+  grid.innerHTML = '';
+  cells.forEach((on, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'cell' + (on ? ' on' : '');
+    b.setAttribute('aria-label', `${Math.floor(i / 10) + 1}行 ${i % 10 + 1}列 ${on ? '陽性' : '陰性'}`);
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { cells[i] = !cells[i]; render(); };
+    grid.appendChild(b);
+  });
+  document.querySelector('#count').textContent = `${cells.filter(Boolean).length} / 100`;
+}
+function getPixels() {
+  const scale = Math.min(1, 800 / Math.max(img.naturalWidth, img.naturalHeight));
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+function drawOverlay() {
+  if (!img.naturalWidth) return;
+  const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+  overlay.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  overlay.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+  if (!box) return;
+  const x = box.x1 * overlay.width, y = box.y1 * overlay.height;
+  const w = (box.x2-box.x1) * overlay.width, h = (box.y2-box.y1) * overlay.height;
+  overlayCtx.strokeStyle = '#008cff'; overlayCtx.lineWidth = Math.max(2, overlay.width / 400);
+  for (let i = 0; i <= 10; i++) {
+    overlayCtx.beginPath(); overlayCtx.moveTo(x + w*i/10, y); overlayCtx.lineTo(x + w*i/10, y+h); overlayCtx.stroke();
+    overlayCtx.beginPath(); overlayCtx.moveTo(x, y + h*i/10); overlayCtx.lineTo(x+w, y + h*i/10); overlayCtx.stroke();
+  }
+}
+function point(e) {
+  const rect = overlay.getBoundingClientRect();
+  return { x: Math.max(0, Math.min(1, (e.clientX-rect.left)/rect.width)), y: Math.max(0, Math.min(1, (e.clientY-rect.top)/rect.height)) };
+}
+overlay.onpointerdown = e => { if (!img.naturalWidth) return; startPoint = point(e); overlay.setPointerCapture(e.pointerId); };
+overlay.onpointermove = e => {
+  if (!startPoint) return;
+  const p = point(e); box = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; drawOverlay();
+};
+overlay.onpointerup = e => {
+  if (!startPoint) return;
+  const p = point(e); box = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; startPoint = null;
+  if (box.x2-box.x1 < .05 || box.y2-box.y1 < .05) { box = null; status.textContent = '範囲が小さすぎます。格子の左上から右下までなぞってください。'; }
+  else status.textContent = '指定した青い線が格子に合っているか確認し、読み取りボタンを押してください。';
+  document.querySelector('#detect').disabled = !box; drawOverlay();
+};
+overlay.onpointercancel = () => { startPoint = null; box = null; document.querySelector('#detect').disabled = true; drawOverlay(); status.textContent = '格子の範囲をもう一度指定してください。'; };
+document.querySelector('#file').onchange = e => {
+  const file = e.target.files[0]; if (!file) return;
+  // Clearing the file input lets the same file be selected again after a retry.
+  e.target.value = '';
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = URL.createObjectURL(file); box = null; detectButton.disabled = true;
+  detectButton.textContent = '読み取る';
+  img.onload = () => {
+    img.style.display = 'block'; img.parentElement.style.minHeight = '0'; document.querySelector('#placeholder').style.display = 'none';
+    const pixels = getPixels(); box = GridDetection.findGrid(pixels.data, pixels.width, pixels.height);
+    status.textContent = `選択した画像：${file.name}。` + (box ? '格子の候補を青い線で表示しています。位置を確認し、ずれていれば画像上で範囲を指定してください。' : '格子を検出できませんでした。画像上で格子の左上から右下までなぞって指定してください。');
+    document.querySelector('#detect').disabled = !box; drawOverlay();
+  };
+  img.onerror = () => { box = null; img.removeAttribute('src'); img.style.display = 'none'; document.querySelector('#placeholder').style.display = 'block'; document.querySelector('#detect').disabled = true; status.textContent = '画像を読み込めませんでした。別の画像を選んでください。'; drawOverlay(); };
+  img.src = imageUrl;
+};
+document.querySelector('#sensitivity').oninput = e => {
+  document.querySelector('#sensitivityValue').textContent = e.target.value;
+  if (box) status.textContent = '感度を変更しました。読み取りボタンを押すと、新しい感度で結果を更新します。';
+};
+detectButton.onclick = () => {
+  if (!box) return;
+  const pixels = getPixels();
+  const sensitivity = Number(document.querySelector('#sensitivity').value);
+  const result = GridDetection.readCells(pixels.data, pixels.width, pixels.height, box, sensitivity);
+  previousCells = cells.slice();
+  undoButton.disabled = false;
+  cells = result; render();
+  detectButton.textContent = '読み取る';
+  status.textContent = `感度 ${sensitivity} で読み取りました（陽性 ${cells.filter(Boolean).length} マス）。直前の結果には「読み取り前に戻す」で戻せます。`;
+};
+undoButton.onclick = () => {
+  if (!previousCells) return;
+  cells = previousCells; previousCells = null; undoButton.disabled = true; render();
+  status.textContent = '読み取り前の結果に戻しました。';
+};
+document.querySelector('#clear').onclick = () => {
+  const hadCells = cells.some(Boolean);
+  cells.fill(false);
+  render();
+  status.textContent = hadCells ? '結果の塗りつぶしをすべて消しました。' : '消す塗りつぶしはありません。';
+};
+document.querySelector('#download').onclick = () => {
+  canvas.width = 800; canvas.height = 880; ctx.fillStyle = '#fff'; ctx.fillRect(0,0,800,880);
+  ctx.fillStyle = '#173b48'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(document.querySelector('#kind').value+'　10×10 記録',30,48);
+  const size=72, ox=40, oy=100;
+  cells.forEach((on,i) => { if (on) { ctx.fillStyle='#172c2a'; ctx.fillRect(ox+(i%10)*size,oy+Math.floor(i/10)*size,size,size); } });
+  ctx.strokeStyle='#000';
+  for (let i=0;i<=10;i++) { ctx.lineWidth=i%2===0?7:3; ctx.beginPath(); ctx.moveTo(ox+i*size,oy); ctx.lineTo(ox+i*size,oy+10*size); ctx.stroke(); ctx.beginPath(); ctx.moveTo(ox,oy+i*size); ctx.lineTo(ox+10*size,oy+i*size); ctx.stroke(); }
+  const a=document.createElement('a'); a.download=document.querySelector('#kind').value+'-10x10.png'; a.href=canvas.toDataURL('image/png'); a.click();
+};
+render();
