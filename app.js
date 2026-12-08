@@ -14,7 +14,14 @@ document.querySelector('#sensitivityValue').textContent = '10';
 let cells = Array(100).fill(false), imageUrl = '', box = null, startPoint = null, previousCells = null;
 let originalUrl = '', cropMode = false, cropBox = null, savedBox = null, loadVersion = 0;
 const cropControls = document.createElement('div');
-cropControls.className = 'actions';
+cropControls.className = 'actions crop-controls';
+const cropHint = document.createElement('span');
+cropHint.className = 'crop-controls-hint';
+cropHint.textContent = '画像をなぞって範囲を選択';
+cropControls.appendChild(cropHint);
+const cropStyles = document.createElement('style');
+cropStyles.textContent = '.crop-controls-hint{display:none}.crop-controls.is-cropping{position:fixed;z-index:100;bottom:0;left:0;right:0;margin:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:white;box-shadow:0 -3px 18px #173b4840;justify-content:center;align-items:center}.crop-controls.is-cropping .crop-controls-hint{display:block;width:100%;text-align:center;font-size:.85rem;color:#172b3b}.crop-controls.is-cropping button{min-height:44px}.crop-controls.is-cropping button:last-child{display:none}';
+document.head.appendChild(cropStyles);
 const cropButton = document.createElement('button');
 const applyCrop = document.createElement('button');
 const resetCrop = document.createElement('button');
@@ -70,9 +77,10 @@ function point(e) {
   const rect = overlay.getBoundingClientRect();
   return { x: Math.max(0, Math.min(1, (e.clientX-rect.left)/rect.width)), y: Math.max(0, Math.min(1, (e.clientY-rect.top)/rect.height)) };
 }
-overlay.onpointerdown = e => { if (!img.naturalWidth) return; startPoint = point(e); overlay.setPointerCapture(e.pointerId); };
+overlay.onpointerdown = e => { if (!img.naturalWidth) return; if (cropMode) e.preventDefault(); startPoint = point(e); overlay.setPointerCapture(e.pointerId); };
 overlay.onpointermove = e => {
   if (!startPoint) return;
+  if (cropMode) e.preventDefault();
   const p = point(e); const selection = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; if (cropMode) cropBox = selection; else box = selection; drawOverlay();
 };
 overlay.onpointerup = e => {
@@ -105,10 +113,11 @@ function loadImage(url, label) {
 }
 cropButton.onclick = () => {
   if (cropMode) {
-    cropMode = false; box = savedBox; cropBox = null; cropButton.textContent = '写真をトリミング'; applyCrop.disabled = true; resetCrop.disabled = imageUrl === originalUrl; detectButton.disabled = !box; status.textContent = 'トリミングを取り消しました。'; drawOverlay(); return;
+    cropMode = false; cropControls.classList.remove('is-cropping'); box = savedBox; cropBox = null; cropButton.textContent = '写真をトリミング'; applyCrop.disabled = true; resetCrop.disabled = imageUrl === originalUrl; detectButton.disabled = !box; status.textContent = 'トリミングを取り消しました。'; drawOverlay(); return;
   }
-  savedBox = box; cropMode = true; cropBox = null; cropButton.textContent = 'トリミングをやめる'; applyCrop.disabled = true; resetCrop.disabled = true; detectButton.disabled = true;
+  savedBox = box; cropMode = true; cropControls.classList.add('is-cropping'); cropBox = null; cropButton.textContent = 'トリミングをやめる'; applyCrop.disabled = true; resetCrop.disabled = true; detectButton.disabled = true;
   status.textContent = '写真上で残したい範囲の左上から右下へ、指またはマウスでなぞってください。'; drawOverlay();
+  overlay.scrollIntoView({ block: 'center' });
 };
 applyCrop.onclick = () => {
   if (!cropBox || !cropMode) return;
@@ -123,7 +132,7 @@ applyCrop.onclick = () => {
     if (version !== loadVersion || source !== imageUrl) return;
     if (!blob) { cropButton.disabled = false; applyCrop.disabled = false; status.textContent = '切り抜けませんでした。もう一度お試しください。'; return; }
     if (imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
-    imageUrl = URL.createObjectURL(blob); cropMode = false; cropBox = null; cropButton.textContent = '写真をトリミング';
+    imageUrl = URL.createObjectURL(blob); cropMode = false; cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
     loadImage(imageUrl, '写真を切り抜きました。');
   }, 'image/png');
 };
@@ -137,7 +146,7 @@ document.querySelector('#file').onchange = e => {
   e.target.value = '';
   if (imageUrl && imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
   if (originalUrl) URL.revokeObjectURL(originalUrl);
-  originalUrl = URL.createObjectURL(file); imageUrl = originalUrl; cropMode = false; cropBox = null; cropButton.textContent = '写真をトリミング';
+  originalUrl = URL.createObjectURL(file); imageUrl = originalUrl; cropMode = false; cropControls.classList.remove('is-cropping'); cropBox = null; cropButton.textContent = '写真をトリミング';
   detectButton.textContent = '読み取る';
   loadImage(imageUrl, `選択した画像：${file.name}。`);
 };
@@ -167,6 +176,36 @@ document.querySelector('#clear').onclick = () => {
   render();
   status.textContent = hadCells ? '結果の塗りつぶしをすべて消しました。' : '消す塗りつぶしはありません。';
 };
+const exportPanel = document.createElement('section');
+exportPanel.hidden = true;
+exportPanel.className = 'notice';
+exportPanel.style.marginTop = '18px';
+const exportTitle = document.createElement('h2');
+exportTitle.textContent = '保存する画像';
+const exportHelp = document.createElement('p');
+exportHelp.textContent = '「画像を共有・保存」から写真やファイルに保存できます。うまくいかない場合は、下の画像を長押しして保存してください。';
+const exportImage = document.createElement('img');
+exportImage.alt = '保存用の10×10の記録画像';
+exportImage.style.cssText = 'display:block;width:100%;max-width:420px;height:auto;background:white;';
+const exportActions = document.createElement('div');
+exportActions.className = 'actions';
+const shareButton = document.createElement('button');
+shareButton.type = 'button';
+shareButton.textContent = '画像を共有・保存';
+const downloadLink = document.createElement('a');
+downloadLink.textContent = 'PNGをダウンロード';
+downloadLink.style.cssText = 'display:inline-block;padding:11px 14px;color:#164b50;background:#e6f0f0;border-radius:8px;font-weight:700;';
+exportActions.append(shareButton, downloadLink);
+exportPanel.append(exportTitle, exportHelp, exportImage, exportActions);
+document.querySelector('#download').parentElement.insertAdjacentElement('afterend', exportPanel);
+let exportFile = null;
+shareButton.onclick = async () => {
+  if (!exportFile || !navigator.share) return;
+  try { await navigator.share({ files: [exportFile] }); }
+  catch (error) {
+    if (error.name !== 'AbortError') exportHelp.textContent = '共有画面を開けませんでした。画像を長押しするか、「PNGをダウンロード」を押して保存してください。';
+  }
+};
 document.querySelector('#download').onclick = () => {
   canvas.width = 800; canvas.height = 880; ctx.fillStyle = '#fff'; ctx.fillRect(0,0,800,880);
   ctx.fillStyle = '#173b48'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(document.querySelector('#kind').value+'　10×10 記録',30,48);
@@ -174,6 +213,16 @@ document.querySelector('#download').onclick = () => {
   cells.forEach((on,i) => { if (on) { ctx.fillStyle='#172c2a'; ctx.fillRect(ox+(i%10)*size,oy+Math.floor(i/10)*size,size,size); } });
   ctx.strokeStyle='#000';
   for (let i=0;i<=10;i++) { ctx.lineWidth=i%2===0?7:3; ctx.beginPath(); ctx.moveTo(ox+i*size,oy); ctx.lineTo(ox+i*size,oy+10*size); ctx.stroke(); ctx.beginPath(); ctx.moveTo(ox,oy+i*size); ctx.lineTo(ox+10*size,oy+i*size); ctx.stroke(); }
-  const a=document.createElement('a'); a.download=document.querySelector('#kind').value+'-10x10.png'; a.href=canvas.toDataURL('image/png'); a.click();
+  const dataUrl = canvas.toDataURL('image/png');
+  const filename = document.querySelector('#kind').value + '-10x10.png';
+  const bytes = Uint8Array.from(atob(dataUrl.split(',')[1]), char => char.charCodeAt(0));
+  exportFile = new File([bytes], filename, { type: 'image/png' });
+  exportImage.src = dataUrl;
+  downloadLink.href = dataUrl;
+  downloadLink.download = filename;
+  shareButton.hidden = !(navigator.share && navigator.canShare && navigator.canShare({ files: [exportFile] }));
+  exportHelp.textContent = shareButton.hidden ? '下の画像を長押しするか、「PNGをダウンロード」を押して保存してください。' : '「画像を共有・保存」から写真やファイルに保存できます。うまくいかない場合は、下の画像を長押しして保存してください。';
+  exportPanel.hidden = false;
+  exportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 render();
