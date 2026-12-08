@@ -12,6 +12,17 @@ detectButton.insertAdjacentElement('afterend', undoButton);
 document.querySelector('#sensitivity').value = '10';
 document.querySelector('#sensitivityValue').textContent = '10';
 let cells = Array(100).fill(false), imageUrl = '', box = null, startPoint = null, previousCells = null;
+let originalUrl = '', cropMode = false, cropBox = null, savedBox = null, loadVersion = 0;
+const cropControls = document.createElement('div');
+cropControls.className = 'actions';
+const cropButton = document.createElement('button');
+const applyCrop = document.createElement('button');
+const resetCrop = document.createElement('button');
+for (const button of [cropButton, applyCrop, resetCrop]) { button.type = 'button'; button.className = 'secondary'; button.disabled = true; cropControls.appendChild(button); }
+cropButton.textContent = '写真をトリミング';
+applyCrop.textContent = '切り抜きを適用';
+resetCrop.textContent = '元の写真に戻す';
+document.querySelector('#file').insertAdjacentElement('afterend', cropControls);
 
 function render() {
   grid.innerHTML = '';
@@ -38,10 +49,18 @@ function drawOverlay() {
   overlay.width = Math.max(1, Math.round(img.naturalWidth * scale));
   overlay.height = Math.max(1, Math.round(img.naturalHeight * scale));
   overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
-  if (!box) return;
-  const x = box.x1 * overlay.width, y = box.y1 * overlay.height;
-  const w = (box.x2-box.x1) * overlay.width, h = (box.y2-box.y1) * overlay.height;
+  const selected = cropMode ? cropBox : box;
+  if (!selected) return;
+  const x = selected.x1 * overlay.width, y = selected.y1 * overlay.height;
+  const w = (selected.x2-selected.x1) * overlay.width, h = (selected.y2-selected.y1) * overlay.height;
   overlayCtx.strokeStyle = '#008cff'; overlayCtx.lineWidth = Math.max(2, overlay.width / 400);
+  if (cropMode) {
+    overlayCtx.fillStyle = 'rgba(0,0,0,.45)';
+    overlayCtx.fillRect(0,0,overlay.width,y); overlayCtx.fillRect(0,y+h,overlay.width,overlay.height-y-h);
+    overlayCtx.fillRect(0,y,x,h); overlayCtx.fillRect(x+w,y,overlay.width-x-w,h);
+    overlayCtx.strokeRect(x,y,w,h);
+    return;
+  }
   for (let i = 0; i <= 10; i++) {
     overlayCtx.beginPath(); overlayCtx.moveTo(x + w*i/10, y); overlayCtx.lineTo(x + w*i/10, y+h); overlayCtx.stroke();
     overlayCtx.beginPath(); overlayCtx.moveTo(x, y + h*i/10); overlayCtx.lineTo(x+w, y + h*i/10); overlayCtx.stroke();
@@ -54,31 +73,73 @@ function point(e) {
 overlay.onpointerdown = e => { if (!img.naturalWidth) return; startPoint = point(e); overlay.setPointerCapture(e.pointerId); };
 overlay.onpointermove = e => {
   if (!startPoint) return;
-  const p = point(e); box = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; drawOverlay();
+  const p = point(e); const selection = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; if (cropMode) cropBox = selection; else box = selection; drawOverlay();
 };
 overlay.onpointerup = e => {
   if (!startPoint) return;
-  const p = point(e); box = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; startPoint = null;
+  const p = point(e); const selection = {x1:Math.min(startPoint.x,p.x), x2:Math.max(startPoint.x,p.x), y1:Math.min(startPoint.y,p.y), y2:Math.max(startPoint.y,p.y)}; startPoint = null;
+  if (cropMode) {
+    cropBox = selection.x2-selection.x1 >= .05 && selection.y2-selection.y1 >= .05 ? selection : null;
+    applyCrop.disabled = !cropBox;
+    status.textContent = cropBox ? '青い枠が残す範囲です。「切り抜きを適用」を押してください。' : '範囲が小さすぎます。写真上をなぞって、残す範囲を指定してください。';
+    drawOverlay(); return;
+  }
+  box = selection;
   if (box.x2-box.x1 < .05 || box.y2-box.y1 < .05) { box = null; status.textContent = '範囲が小さすぎます。格子の左上から右下までなぞってください。'; }
   else status.textContent = '指定した青い線が格子に合っているか確認し、読み取りボタンを押してください。';
   document.querySelector('#detect').disabled = !box; drawOverlay();
 };
-overlay.onpointercancel = () => { startPoint = null; box = null; document.querySelector('#detect').disabled = true; drawOverlay(); status.textContent = '格子の範囲をもう一度指定してください。'; };
+overlay.onpointercancel = () => { startPoint = null; if (cropMode) { cropBox = null; applyCrop.disabled = true; status.textContent = '切り抜く範囲をもう一度指定してください。'; } else { box = null; detectButton.disabled = true; status.textContent = '格子の範囲をもう一度指定してください。'; } drawOverlay(); };
+function loadImage(url, label) {
+  const version = ++loadVersion;
+  box = null; detectButton.disabled = true; cropButton.disabled = true; applyCrop.disabled = true; resetCrop.disabled = true;
+  img.onload = () => {
+    if (version !== loadVersion) return;
+    img.style.display = 'block'; img.parentElement.style.minHeight = '0'; document.querySelector('#placeholder').style.display = 'none';
+    const pixels = getPixels(); box = GridDetection.findGrid(pixels.data, pixels.width, pixels.height);
+    status.textContent = label + (box ? '格子の候補を青い線で表示しています。位置を確認し、ずれていれば画像上で範囲を指定してください。' : '格子を検出できませんでした。画像上で格子の左上から右下までなぞって指定してください。');
+    detectButton.disabled = !box; cropButton.disabled = false; resetCrop.disabled = imageUrl === originalUrl; drawOverlay();
+  };
+  img.onerror = () => { if (version !== loadVersion) return; box = null; img.removeAttribute('src'); img.style.display = 'none'; document.querySelector('#placeholder').style.display = 'block'; detectButton.disabled = true; cropButton.disabled = true; status.textContent = '画像を読み込めませんでした。別の画像を選んでください。'; };
+  img.src = url;
+}
+cropButton.onclick = () => {
+  if (cropMode) {
+    cropMode = false; box = savedBox; cropBox = null; cropButton.textContent = '写真をトリミング'; applyCrop.disabled = true; resetCrop.disabled = imageUrl === originalUrl; detectButton.disabled = !box; status.textContent = 'トリミングを取り消しました。'; drawOverlay(); return;
+  }
+  savedBox = box; cropMode = true; cropBox = null; cropButton.textContent = 'トリミングをやめる'; applyCrop.disabled = true; resetCrop.disabled = true; detectButton.disabled = true;
+  status.textContent = '写真上で残したい範囲の左上から右下へ、指またはマウスでなぞってください。'; drawOverlay();
+};
+applyCrop.onclick = () => {
+  if (!cropBox || !cropMode) return;
+  const selection = cropBox, source = imageUrl, version = loadVersion;
+  const x = Math.floor(selection.x1 * img.naturalWidth), y = Math.floor(selection.y1 * img.naturalHeight);
+  const w = Math.max(1, Math.round((selection.x2 - selection.x1) * img.naturalWidth));
+  const h = Math.max(1, Math.round((selection.y2 - selection.y1) * img.naturalHeight));
+  const cropCanvas = document.createElement('canvas'); cropCanvas.width = w; cropCanvas.height = h;
+  cropCanvas.getContext('2d').drawImage(img, x, y, w, h, 0, 0, w, h);
+  applyCrop.disabled = true; cropButton.disabled = true;
+  cropCanvas.toBlob(blob => {
+    if (version !== loadVersion || source !== imageUrl) return;
+    if (!blob) { cropButton.disabled = false; applyCrop.disabled = false; status.textContent = '切り抜けませんでした。もう一度お試しください。'; return; }
+    if (imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
+    imageUrl = URL.createObjectURL(blob); cropMode = false; cropBox = null; cropButton.textContent = '写真をトリミング';
+    loadImage(imageUrl, '写真を切り抜きました。');
+  }, 'image/png');
+};
+resetCrop.onclick = () => {
+  if (!originalUrl || imageUrl === originalUrl) return;
+  URL.revokeObjectURL(imageUrl); imageUrl = originalUrl; cropMode = false; cropBox = null; cropButton.textContent = '写真をトリミング'; loadImage(imageUrl, '元の写真に戻しました。');
+};
 document.querySelector('#file').onchange = e => {
   const file = e.target.files[0]; if (!file) return;
   // Clearing the file input lets the same file be selected again after a retry.
   e.target.value = '';
-  if (imageUrl) URL.revokeObjectURL(imageUrl);
-  imageUrl = URL.createObjectURL(file); box = null; detectButton.disabled = true;
+  if (imageUrl && imageUrl !== originalUrl) URL.revokeObjectURL(imageUrl);
+  if (originalUrl) URL.revokeObjectURL(originalUrl);
+  originalUrl = URL.createObjectURL(file); imageUrl = originalUrl; cropMode = false; cropBox = null; cropButton.textContent = '写真をトリミング';
   detectButton.textContent = '読み取る';
-  img.onload = () => {
-    img.style.display = 'block'; img.parentElement.style.minHeight = '0'; document.querySelector('#placeholder').style.display = 'none';
-    const pixels = getPixels(); box = GridDetection.findGrid(pixels.data, pixels.width, pixels.height);
-    status.textContent = `選択した画像：${file.name}。` + (box ? '格子の候補を青い線で表示しています。位置を確認し、ずれていれば画像上で範囲を指定してください。' : '格子を検出できませんでした。画像上で格子の左上から右下までなぞって指定してください。');
-    document.querySelector('#detect').disabled = !box; drawOverlay();
-  };
-  img.onerror = () => { box = null; img.removeAttribute('src'); img.style.display = 'none'; document.querySelector('#placeholder').style.display = 'block'; document.querySelector('#detect').disabled = true; status.textContent = '画像を読み込めませんでした。別の画像を選んでください。'; drawOverlay(); };
-  img.src = imageUrl;
+  loadImage(imageUrl, `選択した画像：${file.name}。`);
 };
 document.querySelector('#sensitivity').oninput = e => {
   document.querySelector('#sensitivityValue').textContent = e.target.value;
